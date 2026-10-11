@@ -1269,7 +1269,9 @@ function dutyPersonHtml(n, opts){
   // 沒帶車才顯示案件圖示／❌。
   const outVehicle = assignedVehicleLabel(n);
   const outVehicleHtml = outVehicle ? `<span class="car-tag out-vehicle-tag">${esc(outVehicle)} 出</span>` : '';
-  const outMark = outVehicle ? '' : outMarkHtml(n);
+  // opts.awayOut：這個人目前在「其他勤務／外勤」名單中（不在分隊），
+  // 就算沒有登記外出，也補上紅色❌，一眼看出主管不在隊上。
+  const outMark = outVehicle ? '' : (outMarkHtml(n) || (opts.awayOut ? '<span class="out-mark">❌</span>' : ''));
   const labelHtml = opts.item ? '' : `<span class="duty-label">${esc(opts.label)}</span>：`;
   const trailHtml = opts.trail ? '<span class="duty-sep">、</span>' : '';
   return `<span class="${cls.join(' ')}">${labelHtml}<b>${p.num}</b> ${titleHtml}<span class="${nameCls.join(' ')}">${p.name}</span>${roomHtml}${outMark}${outVehicleHtml}${trailHtml}</span>`;
@@ -1311,6 +1313,19 @@ function chipsWithRank(arr, startRank, opts){
   return normalHtml + conscriptHtml;
 }
 
+// 當日主管這個時段是否被排在其他勤務／消防查察／水源查察中（＝不在分隊）。
+// 手動外出登記、快速出勤（救護／火警／其他）本來就由 outMarkHtml 處理。
+function isSupervisorAway(group){
+  const n = Number(supervisorNum);
+  if(supervisorNum===undefined || supervisorNum===null || isNaN(n)) return false;
+  const has = g => (g.persons||[]).some(v=>Number(v)===n);
+  if(activeOtherDuty(group.hourStart).some(has) || otherGroupsOf(group).some(has)) return true;
+  const inspectNums = (group.inspectList && group.inspectList.length) ? group.inspectList
+    : (group.inspect!==undefined && group.inspect!==null ? [group.inspect] : []);
+  if(inspectNums.some(v=>Number(v)===n)) return true;
+  return (group.waterList||[]).some(v=>Number(v)===n);
+}
+
 function renderPeopleBlock(group){
   const list = applyOverrides(group.flat);
   const n1 = (group.n1===undefined) ? 2 : group.n1;
@@ -1323,7 +1338,7 @@ function renderPeopleBlock(group){
   let html = '<div class="cars-grid">';
   html += `<div class="col car1"><div class="col-label"><span class="dot"></span>第一台車（順位1、2）</div><div class="people">${chipsWithRank(car1,1,{big:true,crew:true,carMap})}</div></div>`;
   html += `<div class="col car2"><div class="col-label"><span class="dot"></span>第二台車（順位3、4）</div><div class="people">${chipsWithRank(car2,3,{big:true,crew:true,carMap})}</div></div>`;
-  html += `<div class="col standby"><div class="col-label"><span class="dot"></span>備勤人員（依出勤順序）</div><div class="people">${chipsWithRank(standby,5,{carMap})}</div>${dutyPersonHtml(supervisorNum, {label:'當日主管', showTitle:true, cls:'supervisor-line'})}</div>`;
+  html += `<div class="col standby"><div class="col-label"><span class="dot"></span>備勤人員（依出勤順序）</div><div class="people">${chipsWithRank(standby,5,{carMap})}</div>${dutyPersonHtml(supervisorNum, {label:'當日主管', showTitle:true, cls:'supervisor-line', awayOut: isSupervisorAway(group)})}</div>`;
   html += `</div>`;
 
   const od = activeOtherDuty(group.hourStart);
