@@ -1862,12 +1862,16 @@ function diffTempOut(prev, next){
   if(added.length) notifyTempOut(added);
   if(removed.length) notifyReturn(removed, '🔄外出・返隊', false, 'tempOut');
   // 同一個人還留在名單裡，但番號或車輛被其他裝置改過——補跳「已修改」通知。
+  // 同樣的修改（舊車輛→新車輛相同）合併成一則通知，內文列出所有被改到的人員。
+  const editGroups = {};
   next.forEach(t=>{
     const p = prev.find(x=>x.num===t.num);
     if(p && fmtVehicles(p.vehicles) !== fmtVehicles(t.vehicles)){
-      notifyEditToast('外出登記', null, null, p.vehicles, t.vehicles);
+      const k = fmtVehicles(p.vehicles) + '=>' + fmtVehicles(t.vehicles);
+      (editGroups[k] = editGroups[k] || {nums:[], pv:p.vehicles, nv:t.vehicles}).nums.push(t.num);
     }
   });
+  Object.values(editGroups).forEach(g=> notifyEditGroup('外出登記', g.nums, g.pv, g.nv, null));
 }
 function diffDispatchOut(prev, next){
   const key = d=> d.num + '|' + d.batchId;
@@ -1890,14 +1894,22 @@ function diffDispatchOut(prev, next){
   });
 
   // 同一個人、同一批次仍在名單裡，但其他裝置改了車輛或案件類型——補跳「已修改」通知。
+  // 整批修改時，雲端資料裡每個人都會變動；這裡把「同一批次、舊→新內容相同」的
+  // 人員合併成一則通知（人員列出全部、車輛／案件類型各顯示一次），不要每人跳一則。
+  const editGroups = {};
   next.forEach(d=>{
     const p = prev.find(x=>x.num===d.num && x.batchId===d.batchId);
     if(!p) return;
     const vehChanged = fmtVehicles(p.vehicles) !== fmtVehicles(d.vehicles);
     const typeChanged = p.type !== d.type;
     if(vehChanged || typeChanged){
-      notifyEditToast('出勤登記', null, null, p.vehicles, d.vehicles, typeChanged ? {from:presetLabels[p.type],to:presetLabels[d.type]} : null);
+      const k = [d.batchId, fmtVehicles(p.vehicles), fmtVehicles(d.vehicles), p.type, d.type].join('|');
+      (editGroups[k] = editGroups[k] || {nums:[], p, d}).nums.push(d.num);
     }
+  });
+  Object.values(editGroups).forEach(g=>{
+    const typeChange = g.p.type !== g.d.type ? {from:presetLabels[g.p.type], to:presetLabels[g.d.type]} : null;
+    notifyEditGroup('出勤登記', g.nums, g.p.vehicles, g.d.vehicles, typeChange);
   });
 }
 function openModal(msg, isConfirm, resolve){
@@ -1960,6 +1972,21 @@ function notifyEditToast(kind, oldNum, newNum, oldVehicles, newVehicles, typeCha
   showToast(`✏️ ${kind}已修改`, body, 'out');
   pushSystemNotification(`✏️ ${kind}已修改`, body, category);
   sendPushNotification(`✏️ ${kind}已修改`, body, category);
+}
+// 一次修改了多人（整批修改，或其他裝置同步進來的整批變動）：只跳一則通知，
+// 內容＝人員（全部列出）｜車輛：舊 → 新｜類型：舊 → 新。
+function notifyEditGroup(kind, nums, oldVehicles, newVehicles, typeChange){
+  const parts = [`人員：${nums.map(n=>`${n} ${names[n]||'?'}`).join('、')}`];
+  const oldV = fmtVehicles(oldVehicles), newV = fmtVehicles(newVehicles);
+  if(oldV !== newV) parts.push(`車輛：${oldV} → ${newV}`);
+  if(typeChange && typeChange.from !== typeChange.to) parts.push(`類型：${typeChange.from} → ${typeChange.to}`);
+  if(parts.length < 2) return;
+  const body = parts.join('　｜　');
+  const category = kind === '外出登記' ? 'tempOut' : 'dispatch';
+  const title = `✏️ ${kind}已修改` + (nums.length > 1 ? `（${nums.length}人）` : '');
+  showToast(title, body, 'out');
+  pushSystemNotification(title, body, category);
+  sendPushNotification(title, body, category);
 }
 // 新增一筆代班登記：跟出勤／外出登記的通知邏輯一致，用🔁（跟「返隊/取消」的
 // ❌ 圖案區分開來，一眼就能分辨是新登記還是取消）。
@@ -2511,7 +2538,7 @@ function shortenDesc(d){
 // 掃整張表所有文字格，找「其他勤務：8-17時，（出勤）番號8.17.19.3，說明」。
 function parseOtherDutyNotes(aoa){
   const out = [];
-  const re = /其他勤務[：:]\s*(\d{1,2})\s*[-~－–—～]\s*(\d{1,2})\s*時?[，,、\s]*(?:出勤)?(?:番號)?[：:\s]*(\d{1,2}(?:[.、]\d{1,2})*)\s*(?:[，,。]\s*([^]*))?/;
+  const re = /其他勤務[：:]\s*(\d{1,2})(?!\d)\s*[-~－–—～]\s*(\d{1,2})(?!\d)\s*時?[，,、\s]*(?:出勤)?(?:番號)?[：:\s]*(\d{1,2}(?:[.、]\d{1,2})*)(?!\d)\s*(?:[，,。]\s*([^]*))?/;
   for(const row of aoa){
     for(const cell of (row||[])){
       if(typeof cell!=='string' || !cell.includes('其他勤務')) continue;
