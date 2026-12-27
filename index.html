@@ -533,6 +533,7 @@
 <div class="modal-overlay" id="roomModalOverlay" style="display:none;">
   <div class="modal-box" style="max-width:420px;">
     <div class="modal-msg" style="margin-bottom:14px; font-weight:700;">連動設定・房間號碼對應<br><span style="font-weight:400; font-size:.8rem; color:var(--dim2);">設定後會顯示在主畫面番號姓名下方</span></div>
+    <div id="roomModalLockHint" style="display:none; font-size:.8rem; margin-bottom:10px;">🔒 目前唯讀，請先按「解鎖編輯」才能修改房號</div>
     <div id="roomInputsWrap" style="max-height:50vh; overflow-y:auto; display:flex; flex-direction:column; gap:8px; margin-bottom:16px;"></div>
     <div class="modal-actions">
       <button type="button" class="btn" id="roomModalCancel">取消</button>
@@ -688,11 +689,10 @@ function syncToCloud(){
   }catch(e){ console.error('雲端同步失敗', e); }
 }
 
-// 房號連動設定：跟「解鎖編輯」是不同的功能，任何裝置（唯讀也可以）都能設定
-// 房號並同步給其他裝置，所以這裡不檢查 unlocked，只單獨更新 roomNumbers
-// 這個節點，不會動到其他勤務資料。
+// 房號連動設定：解鎖編輯後才能修改。這裡只單獨更新 roomNumbers 這個節點，
+// 不會動到其他勤務資料。
 function syncRoomNumbersToCloud(){
-  if(!cloudEnabled || !db) return;
+  if(!cloudEnabled || !db || !unlocked) return;
   try{
     db.ref('boardState/roomNumbers').set(roomNumbers);
   }catch(e){ console.error('房號同步失敗', e); }
@@ -1811,24 +1811,27 @@ function notifyTempOut(entries, fromLocalAction){
 // 這段時間內被觸發多次，就先暫存起來、合併成一則之後再真正送出手機推播。
 // 本機畫面的 showToast 完全不受影響，維持即時顯示。
 const NOTIFY_MERGE_WINDOW_MS = 2000;
-const pendingPush = {}; // kind -> { nums:Set, label, category, timer }
+const pendingPush = {}; // kind|label -> { kind, nums:Set, label, category, timer }
 
 // kind 是合併用的 key（同一種事件短時間內連續觸發才合併成一則）；category
 // 則是拿來對照使用者在「通知種類偏好」裡勾選了什麼，兩者分開存，避免「出勤
 // 登記」跟「出勤返隊」被錯誤合併成同一則卻各自的分類判斷又混在一起。
 function queuePushNotify(kind, entries, label, category){
-  if(!pendingPush[kind]) pendingPush[kind] = { nums: new Set(), label: label || '', category, timer: null };
-  const bucket = pendingPush[kind];
+  // 合併 key 要連標題（含案件類型與車輛）一起比對：2 秒內連續讓 91車、92車
+  // 返隊時必須分成兩則，否則 92車的人會被併進 91車那一則。
+  const key = kind + '|' + (label || '');
+  if(!pendingPush[key]) pendingPush[key] = { kind, nums: new Set(), label: label || '', category, timer: null };
+  const bucket = pendingPush[key];
   entries.forEach(n=>bucket.nums.add(n));
-  if(label && !bucket.label) bucket.label = label;
   if(bucket.timer) clearTimeout(bucket.timer);
-  bucket.timer = setTimeout(()=>flushPushNotify(kind), NOTIFY_MERGE_WINDOW_MS);
+  bucket.timer = setTimeout(()=>flushPushNotify(key), NOTIFY_MERGE_WINDOW_MS);
 }
 
-function flushPushNotify(kind){
-  const bucket = pendingPush[kind];
+function flushPushNotify(key){
+  const bucket = pendingPush[key];
   if(!bucket) return;
-  pendingPush[kind] = null;
+  delete pendingPush[key];
+  const kind = bucket.kind;
   const nums = Array.from(bucket.nums);
   if(!nums.length) return;
   const names_ = nums.map(n=>`${n} ${names[n]||'?'}`).join('、');
@@ -2814,6 +2817,7 @@ document.getElementById('roomModalCancel').addEventListener('click', ()=>{
   document.getElementById('roomModalOverlay').style.display = 'none';
 });
 document.getElementById('roomModalSave').addEventListener('click', ()=>{
+  if(!unlocked) return;
   document.querySelectorAll('#roomInputsWrap input').forEach(inp=>{
     const n = Number(inp.dataset.num);
     const v = inp.value.trim();
@@ -2830,9 +2834,13 @@ function openRoomModal(){
   wrap.innerHTML = nums.map(n=>`
     <div class="room-list-row">
       <span class="who">${n} ${esc(names[n])}</span>
-      <input type="text" data-num="${n}" value="${esc(roomNumbers[n]||'')}" placeholder="房號">
+      <input type="text" data-num="${n}" value="${esc(roomNumbers[n]||'')}" placeholder="房號" ${unlocked ? '' : 'disabled'}>
     </div>
   `).join('');
+  // 未解鎖時只能查看，不能修改
+  document.getElementById('roomModalSave').style.display = unlocked ? '' : 'none';
+  document.getElementById('roomModalCancel').textContent = unlocked ? '取消' : '關閉';
+  document.getElementById('roomModalLockHint').style.display = unlocked ? 'none' : 'block';
   document.getElementById('roomModalOverlay').style.display = 'flex';
 }
 
