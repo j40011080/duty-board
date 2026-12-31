@@ -2891,7 +2891,8 @@ window.addEventListener('load', ()=>{
       cache:'no-store',
       headers:{ 'Cache-Control':'no-cache', 'Pragma':'no-cache' }
     })
-      .then(res => res.headers.get('etag') || res.headers.get('last-modified') || null)
+      .then(res => res.ok ? res.text() : null) // 比對檔案內容本身，不看 etag／last-modified
+      .then(text => (text && text.includes('id="updateBanner"')) ? text.replace(/\r\n/g, '\n') : null)
       .catch(()=> null);
   }
   function checkForUpdate(manual){
